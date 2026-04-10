@@ -1,0 +1,115 @@
+async function submitAllData() {
+        document.getElementById('screen-task').style.display = 'none';
+        document.getElementById('screen-finished').style.display = 'flex';
+
+        // 1. Calculate the user's average for the current 10 trials
+        const userAvg = Math.round(trials.reduce((a, b) => a + b.Reaction_Time, 0) / trials.length);
+        document.getElementById('avg-display').innerText = `Your Average: ${userAvg}ms`;
+
+        try {
+            // 2. Upload the 10 trials to Google Sheets sequentially
+            for (let i = 0; i < trials.length; i++) {
+                document.getElementById('status-text').innerText = `Saving trial ${i+1}/10...`;
+                await fetch(WEB_APP_URL, { 
+                    method: "POST", 
+                    mode: "no-cors", 
+                    body: JSON.stringify(trials[i]) 
+                });
+            }
+
+            // 3. GET all historical RTs from the Web App
+            document.getElementById('status-text').innerText = "Fetching community data...";
+            const response = await fetch(WEB_APP_URL);
+            const history = await response.json();
+
+            // 4. Plot the histogram with the user's average overlay
+            renderHistogram(history, userAvg);
+            
+            document.getElementById('status-title').innerText = "Experiment Complete";
+            document.getElementById('status-text').innerText = "Your data has been synced.";
+            document.getElementById('loader').style.display = 'none';
+            document.getElementById('restart-btn').style.display = 'inline-block';
+
+        } catch (err) {
+            console.error("Data error:", err);
+            document.getElementById('status-title').innerText = "Upload Issue";
+            document.getElementById('status-text').innerText = "We couldn't reach the database, but your results are shown below.";
+            document.getElementById('loader').style.display = 'none';
+            document.getElementById('restart-btn').style.display = 'inline-block';
+            
+            // Still try to render a "histogram" of just the current user's data if fetch fails
+            renderHistogram(trials.map(t => t.Reaction_Time), userAvg);
+        }
+    }
+
+    function renderHistogram(data, userAvg) {
+        // Binning logic: Grouping data into 100ms buckets (e.g., 200ms, 300ms, 400ms)
+        const binSize = 100;
+        const bins = {};
+        
+        data.forEach(val => {
+            const bin = Math.floor(val / binSize) * binSize;
+            bins[bin] = (bins[bin] || 0) + 1;
+        });
+
+        const labels = Object.keys(bins).sort((a, b) => a - b);
+        const counts = labels.map(l => bins[l]);
+        
+        // Find which bin the user's average falls into for the annotation
+        const userBinLabel = `${Math.floor(userAvg / binSize) * binSize}ms`;
+
+        const chartCtx = document.getElementById('rtChart').getContext('2d');
+        new Chart(chartCtx, {
+            type: 'bar',
+            data: {
+                labels: labels.map(l => `${l}ms`),
+                datasets: [{
+                    label: 'Frequency',
+                    data: counts,
+                    backgroundColor: 'rgba(0, 230, 118, 0.4)',
+                    borderColor: '#00e676',
+                    borderWidth: 1,
+                    barPercentage: 1.0, // Makes it look like a histogram
+                    categoryPercentage: 1.0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    annotation: {
+                        annotations: {
+                            userLine: {
+                                type: 'line',
+                                xMin: userBinLabel,
+                                xMax: userBinLabel,
+                                borderColor: '#ff1744', // Bright Red
+                                borderWeight: 4,
+                                label: {
+                                    display: true,
+                                    content: `YOU: ${userAvg}ms`,
+                                    position: 'start',
+                                    backgroundColor: '#ff1744',
+                                    color: '#fff',
+                                    font: { weight: 'bold' }
+                                }
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: { 
+                        beginAtZero: true, 
+                        title: { display: true, text: 'Number of Trials', color: '#888' },
+                        grid: { color: '#333' } 
+                    },
+                    x: { 
+                        title: { display: true, text: 'Reaction Time (ms)', color: '#888' },
+                        grid: { display: false } 
+                    }
+                }
+            }
+        });
+    }
+
